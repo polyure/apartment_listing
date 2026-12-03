@@ -40,3 +40,6 @@ Thumbs.db
 ##########################
 asunnot.html
 asunnot.xlsx
+.venv/
+__pycache__/
+generated_files/

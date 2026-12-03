@@ -1,43 +1,29 @@
+import json
 import os
 import requests
 
 from folium import Marker, Map, Circle, Popup
 from folium.plugins import BeautifyIcon
+from branca.element import MacroElement
+from folium.elements import JSCSSMixin
+from jinja2 import Template
 
 import pandas as pd
 
-import xlwings as xw
+from workbook_export import create_workbook
+from locations import LOCATIONS
 
-LOCATIONS = '[[14694,5,"00100, Helsinki"],\
-            [14695,5,"00120, Helsinki"],\
-            [14696,5,"00130, Helsinki"],\
-            [14697,5,"00140, Helsinki"],\
-            [14698,5,"00150, Helsinki"],\
-            [14699,5,"00160, Helsinki"],\
-            [14700,5,"00170, Helsinki"],\
-            [14701,5,"00180, Helsinki"],\
-            [5079889,5,"00220, Helsinki"],\
-            [14705,5,"00250, Helsinki"],\
-            [14706,5,"00260, Helsinki"],\
-            [14709,5,"00290, Helsinki"],\
-            [14725,5,"00500, Helsinki"],\
-            [14726,5,"00510, Helsinki"],\
-            [14728,5,"00530, Helsinki"],\
-            [5079937,5,"00540, Helsinki"],\
-            [14729,5,"00550, Helsinki"],\
-            [14732,5,"00580, Helsinki"]]'
-            
 URL = "https://asunnot.oikotie.fi/vuokra-asunnot"
 API_URL = "https://asunnot.oikotie.fi/api/cards"
 
 PARAMS = {'cardType':101,
           'limit':1000, # cardType 101 for rentals, 100 for sale
-          'locations':LOCATIONS,
+          'locations':json.dumps(LOCATIONS, ensure_ascii=False),
           'offset':0, 
-          'constructionYear[max]':2023,
-          'roomCount[]':[2,3,4],
+          'constructionYear[max]':2026,
+          'roomCount[]':[3,4],
           'price[min]':800, 
-          'price[max]':1500, 
+          'price[max]':1900, 
           'size[min]':55, 
           'size[max]':250, 
           'sortBy':"published_sort_desc"} 
@@ -87,16 +73,8 @@ def create_generated_files_directory():
     if not os.path.exists('generated_files/'):
         os.makedirs('generated_files/')
         
-def create_CSV_sheet(df):
-
-    wb = xw.Book('templates/asunnot_template.xlsx')
-    sheet = wb.sheets['CSV']
-
-    sheet.clear_contents()
-    sheet['A1'].options(index=False, header=False).value = df
-
-    wb.save('generated_files/asunnot.xlsx')
-    wb.close()
+def create_excel_workbook(df):
+    return create_workbook(df.to_dict(orient='records'))
 
 def calculate_persqm(df):
     df['price'] = df['price'].replace(to_replace = "[^0-9]", value = "", regex = True)
@@ -112,8 +90,31 @@ def calculate_mean_rent(df):
     mean_rent = df['price'].mean() # For later implementations
     return mean_rent
 
+class OpenFreeMap(JSCSSMixin, MacroElement):
+    """Vector basemap that can load from a standalone local HTML file."""
+
+    default_js = [
+        ('maplibre_gl', 'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js'),
+        ('maplibre_leaflet', 'https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js'),
+    ]
+    default_css = [
+        ('maplibre_css', 'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css'),
+    ]
+    _template = Template('''
+        {% macro script(this, kwargs) %}
+        L.maplibreGL({
+            style: 'https://tiles.openfreemap.org/styles/liberty',
+            attribution: '<a href="https://openfreemap.org/">OpenFreeMap</a> | '
+                + '<a href="https://openmaptiles.org/">&copy; OpenMapTiles</a> | '
+                + '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>'
+        }).addTo({{ this._parent.get_name() }});
+        {% endmacro %}
+    ''')
+
+
 def create_base_map():
-    base_map = Map([60.1718, 24.933], zoom_start=14)
+    base_map = Map([60.1718, 24.933], zoom_start=14, tiles=None)
+    OpenFreeMap().add_to(base_map)
     return base_map
 
 def public_transport_map(base_map):
@@ -197,16 +198,22 @@ def apartments_to_map(df, apartment_map):
 def save_map(map):
     map.save('generated_files/asunnot.html')
     
-headers = get_headers()
-data = request_data(headers)
-datalist = create_datalist(data)
-df = create_dataframe(datalist)
-create_generated_files_directory()
-create_CSV_sheet(df)
-df = calculate_persqm(df)
-df = calculate_quintile(df)
-mean_rent = calculate_mean_rent(df)
-base_map = create_base_map()
-transport_map = public_transport_map(base_map)
-apartment_map = apartments_to_map(df, transport_map)
-save_map(apartment_map)
+def main():
+    if not LOCATIONS:
+        raise SystemExit('Enable at least one area in locations.py by removing its leading #.')
+    headers = get_headers()
+    data = request_data(headers)
+    datalist = create_datalist(data)
+    df = create_dataframe(datalist)
+    create_generated_files_directory()
+    create_excel_workbook(df)
+    df = calculate_persqm(df)
+    df = calculate_quintile(df)
+    base_map = create_base_map()
+    transport_map = public_transport_map(base_map)
+    apartment_map = apartments_to_map(df, transport_map)
+    save_map(apartment_map)
+
+
+if __name__ == '__main__':
+    main()
